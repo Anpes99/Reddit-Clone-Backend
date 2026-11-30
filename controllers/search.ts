@@ -327,11 +327,17 @@ searchRouter.post(
 
     const totalCount = await Subreddit.count({ where });
     const subreddits = await Subreddit.findAll(options);
+
+    const counts = await Promise.all(
+      subreddits.map((subreddit) =>
+        getOnlineSubredditUserCount(subreddit.name),
+      ),
+    );
+
     const onlineUserCounts: Record<string, number> = {};
-    for (const subreddit of subreddits) {
-      const onlineUserCount = getOnlineSubredditUserCount(subreddit.name);
-      onlineUserCounts[subreddit.name] = onlineUserCount;
-    }
+    subreddits.forEach((subreddit, i) => {
+      onlineUserCounts[subreddit.name] = counts[i];
+    });
 
     return res.send({
       subreddits: subreddits.map((subreddit) => ({

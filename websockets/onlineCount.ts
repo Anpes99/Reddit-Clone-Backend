@@ -1,64 +1,72 @@
 import type { AppServer, SocketUser } from "./types";
 import type Subreddit from "../models/Subreddit";
-
-type LastSeenAtInMs = number;
-
-const subreddits = new Map<
-  Subreddit["name"],
-  Map<SocketUser["id"], LastSeenAtInMs>
->();
+import { redisClient } from "../utils/redis";
+import logger from "../utils/logger";
 
 const ONLINE_TIMEOUT_MS = 60_000;
 
-const refreshPresence = (
+const KEY_TTL_SECONDS = (ONLINE_TIMEOUT_MS / 1000) * 2;
+const BROADCAST_INTERVAL_MS = 5000;
+const ROOM_PREFIX = "subreddit:";
+
+const presenceKey = (subredditName: Subreddit["name"]) =>
+  `online:subreddit:${subredditName}`;
+
+const refreshPresence = async (
   userId: SocketUser["id"],
   subredditName: Subreddit["name"],
 ) => {
-  if (!subreddits.has(subredditName)) {
-    subreddits.set(subredditName, new Map());
-  }
-
-  subreddits.get(subredditName)!.set(userId, Date.now());
+  const key = presenceKey(subredditName);
+  await redisClient
+    .multi()
+    .zAdd(key, { score: Date.now(), value: String(userId) })
+    .expire(key, KEY_TTL_SECONDS)
+    .exec();
 };
 
-const leaveSubreddit = (
+const leaveSubreddit = async (
   userId: SocketUser["id"] | undefined,
   subredditName: Subreddit["name"],
 ) => {
-  const users = subreddits.get(subredditName);
-  if (!users) return;
-
-  if (userId !== undefined) users.delete(userId);
-
-  if (users.size === 0) {
-    subreddits.delete(subredditName);
-  }
+  if (userId === undefined) return;
+  await redisClient.zRem(presenceKey(subredditName), String(userId));
 };
 
-export const getOnlineSubredditUserCount = (
+export const getOnlineSubredditUserCount = async (
+  subredditName: Subreddit["name"],
+): Promise<number> => {
+  const key = presenceKey(subredditName);
+  const [, count] = await redisClient
+    .multi()
+    .zRemRangeByScore(key, "-inf", Date.now() - ONLINE_TIMEOUT_MS)
+    .zCard(key)
+    .exec();
+  return Number(count) || 0;
+};
+
+// Rooms this instance has sockets in. With the Redis adapter, adapter.rooms
+// only contains local rooms.
+const getLocalSubredditNames = (io: AppServer) => {
+  const names: Subreddit["name"][] = [];
+  for (const room of io.of("/").adapter.rooms.keys()) {
+    if (room.startsWith(ROOM_PREFIX))
+      names.push(room.slice(ROOM_PREFIX.length));
+  }
+  return names;
+};
+
+const publishCount = async (
+  io: AppServer,
   subredditName: Subreddit["name"],
 ) => {
-  const users = subreddits.get(subredditName);
-  if (!users) return 0;
-
-  const now = Date.now();
-
-  for (const [userId, lastSeen] of users) {
-    if (now - lastSeen > ONLINE_TIMEOUT_MS) {
-      users.delete(userId);
-    }
-  }
-
-  if (users.size === 0) {
-    subreddits.delete(subredditName);
-    return 0;
-  }
-
-  return users.size;
+  const count = await getOnlineSubredditUserCount(subredditName);
+  io.local
+    .to(`${ROOM_PREFIX}${subredditName}`)
+    .emit("subreddit:online-count", count);
 };
 
-const getTrackedSubredditNames = () => {
-  return [...subreddits.keys()];
+const logPresenceError = (err: unknown, event: string) => {
+  logger.error({ err, event }, "Subreddit presence update failed");
 };
 
 export const registerSubredditOnlineCountSocketHandlers = (io: AppServer) => {
@@ -66,41 +74,39 @@ export const registerSubredditOnlineCountSocketHandlers = (io: AppServer) => {
     const userId = socket.data?.user?.id;
     let currentSubredditName: Subreddit["name"] | null = null;
 
-    // Presence is tracked in memory per instance, so each instance only
-    // sends its own count to its own sockets. Broadcasting through the
-    // Redis adapter would make clients flip between different instances' counts.
-    const publishCount = async (subredditName: Subreddit["name"]) => {
-      io.local.to(`subreddit:${subredditName}`).emit(
-        "subreddit:online-count",
-        getOnlineSubredditUserCount(subredditName),
-      );
-    };
-
     socket.on("subreddit:view", async ({ subredditName }) => {
       if (typeof subredditName !== "string" || !subredditName) return;
 
-      if (currentSubredditName) {
-        const previous = currentSubredditName;
+      try {
+        if (currentSubredditName) {
+          const previous = currentSubredditName;
 
-        await socket.leave(`subreddit:${previous}`);
-        leaveSubreddit(userId, previous);
-        await publishCount(previous);
+          await socket.leave(`${ROOM_PREFIX}${previous}`);
+          await leaveSubreddit(userId, previous);
+          await publishCount(io, previous);
+        }
+
+        currentSubredditName = subredditName;
+
+        await socket.join(`${ROOM_PREFIX}${subredditName}`);
+        if (userId) {
+          await refreshPresence(userId, subredditName);
+        }
+
+        await publishCount(io, subredditName);
+      } catch (err) {
+        logPresenceError(err, "subreddit:view");
       }
-
-      currentSubredditName = subredditName;
-
-      await socket.join(`subreddit:${subredditName}`);
-      if (userId) {
-        refreshPresence(userId, subredditName);
-      }
-
-      await publishCount(subredditName);
     });
 
     socket.on("presence:refresh", async () => {
       if (!currentSubredditName || !userId) return;
 
-      refreshPresence(userId, currentSubredditName);
+      try {
+        await refreshPresence(userId, currentSubredditName);
+      } catch (err) {
+        logPresenceError(err, "presence:refresh");
+      }
     });
 
     socket.on("disconnect", async () => {
@@ -108,19 +114,22 @@ export const registerSubredditOnlineCountSocketHandlers = (io: AppServer) => {
 
       const subredditName = currentSubredditName;
 
-      leaveSubreddit(userId, subredditName);
-      await publishCount(subredditName);
+      try {
+        await leaveSubreddit(userId, subredditName);
+        await publishCount(io, subredditName);
+      } catch (err) {
+        logPresenceError(err, "disconnect");
+      }
     });
   });
 };
 
 export const startSubredditOnlineCountBroadcast = (io: AppServer) => {
   setInterval(() => {
-    for (const subredditName of getTrackedSubredditNames()) {
-      io.local.to(`subreddit:${subredditName}`).emit(
-        "subreddit:online-count",
-        getOnlineSubredditUserCount(subredditName),
+    for (const subredditName of getLocalSubredditNames(io)) {
+      publishCount(io, subredditName).catch((err) =>
+        logPresenceError(err, "broadcast"),
       );
     }
-  }, 5000);
+  }, BROADCAST_INTERVAL_MS);
 };
