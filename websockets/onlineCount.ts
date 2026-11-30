@@ -66,8 +66,11 @@ export const registerSubredditOnlineCountSocketHandlers = (io: AppServer) => {
     const userId = socket.data?.user?.id;
     let currentSubredditName: Subreddit["name"] | null = null;
 
+    // Presence is tracked in memory per instance, so each instance only
+    // sends its own count to its own sockets. Broadcasting through the
+    // Redis adapter would make clients flip between different instances' counts.
     const publishCount = async (subredditName: Subreddit["name"]) => {
-      io.to(`subreddit:${subredditName}`).emit(
+      io.local.to(`subreddit:${subredditName}`).emit(
         "subreddit:online-count",
         getOnlineSubredditUserCount(subredditName),
       );
@@ -114,7 +117,7 @@ export const registerSubredditOnlineCountSocketHandlers = (io: AppServer) => {
 export const startSubredditOnlineCountBroadcast = (io: AppServer) => {
   setInterval(() => {
     for (const subredditName of getTrackedSubredditNames()) {
-      io.to(`subreddit:${subredditName}`).emit(
+      io.local.to(`subreddit:${subredditName}`).emit(
         "subreddit:online-count",
         getOnlineSubredditUserCount(subredditName),
       );

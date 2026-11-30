@@ -4,6 +4,7 @@ import jwt from "jsonwebtoken";
 import app from "./app";
 import * as runtime from "./utils/runtime";
 import logger from "./utils/logger";
+import { createSocketRedisAdapter } from "./utils/socketRedisAdapter";
 import registerPostSocketHandlers from "./websockets/posts";
 import registerLikeSocketHandlers from "./websockets/likes";
 import {
@@ -15,7 +16,9 @@ import "./workers/moderation.worker";
 import type { AppServer, SocketUser } from "./websockets/types";
 
 const server = http.createServer(app);
-const io: AppServer = new Server(server);
+const io: AppServer = new Server(server, {
+  adapter: createSocketRedisAdapter(),
+});
 
 io.use((socket, next) => {
   const token = socket.handshake.auth.token;
