@@ -14,7 +14,6 @@ import {
   startSubredditOnlineCountBroadcast,
 } from "./websockets/onlineCount";
 import { startUpdateTopCommunitiesTask } from "./jobs/update-top-communities-task";
-import "./workers/moderation.worker";
 import type { AppServer, SocketUser } from "./websockets/types";
 
 const server = http.createServer(app);
