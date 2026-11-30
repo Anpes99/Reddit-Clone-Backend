@@ -13,7 +13,6 @@ import {
   registerSubredditOnlineCountSocketHandlers,
   startSubredditOnlineCountBroadcast,
 } from "./websockets/onlineCount";
-import { startUpdateTopCommunitiesTask } from "./jobs/update-top-communities-task";
 import type { AppServer, SocketUser } from "./websockets/types";
 
 const server = http.createServer(app);
@@ -38,8 +37,6 @@ registerPostSocketHandlers(io);
 registerLikeSocketHandlers(io);
 registerSubredditOnlineCountSocketHandlers(io);
 startSubredditOnlineCountBroadcast(io);
-
-startUpdateTopCommunitiesTask();
 
 const startServer = () => {
   const PORT = runtime.PORT || 3001;
