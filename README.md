@@ -182,7 +182,7 @@ cp docker.env.example docker.env
 docker compose up --build
 ```
 
-This starts PostgreSQL (with pgvector), Redis and the app (including the image moderation worker), runs the migrations, and serves the production build at `http://localhost:3001`. Sign-up verification and password reset emails are caught by Mailpit at `http://localhost:8025`. Image uploads also need S3 credentials in `docker.env`. Stop with `docker compose down` (add `-v` to also delete the database).
+This starts PostgreSQL (with pgvector) and Redis, runs the migrations once (`migrate` service), then starts the API (`app`), the image moderation worker (`worker`) and the scheduled jobs (`cron`), and serves the production build at `http://localhost:3001`. Sign-up verification and password reset emails are caught by Mailpit at `http://localhost:8025`. Image uploads also need S3 credentials in `docker.env`. Stop with `docker compose down` (add `-v` to also delete the database).
 
 To fill the app with demo users, communities, posts, comments and votes, run this while it's up:
 
@@ -218,7 +218,14 @@ npm run db:migrate:dev
 npm run dev
 ```
 
-In a second terminal, start the frontend:
+The image moderation worker and the scheduled jobs run as separate processes. Start each in its own terminal from `Reddit-Clone-Backend` when you need them (image posts stay pending without the worker):
+
+```bash
+npm run dev:worker
+npm run dev:cron
+```
+
+In another terminal, start the frontend:
 
 ```bash
 cd Reddit-Clone-Frontend
