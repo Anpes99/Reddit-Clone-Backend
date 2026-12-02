@@ -48,6 +48,18 @@ The trending section on the home page shows headlines from NewsAPI, and every ar
 **Centralized error handling and structured logging**
 Every failure goes through a single Express error handler, so the API always answers with the same `{ code, message, details }` shape, whether it's a 404, an auth failure, a validation error, a CSRF rejection or a rate limit. Unexpected errors are logged on the server and the client only gets a generic 500, so internal details never leak. Pino logs every request, as readable output in development and JSON in production.
 
+### Scalability
+**Stateless API that runs as multiple instances**
+The API keeps no state in memory, so several copies can run behind a load balancer. The Socket.IO Redis adapter delivers live vote updates to viewers on every instance. The count of users viewing a subreddit lives in a Redis sorted set: entries older than 60 seconds are dropped, and each instance pushes the count only to its own connected viewers. Rate limits, refresh tokens and cached news moderation results are already stored in Redis, so they apply across instances too.
+
+**Separate processes for the API, the worker and scheduled jobs**
+The image moderation worker and the scheduled jobs each run in their own process with their own entry point, so they can be scaled or restarted without touching the API. Migrations are a separate command, so multiple API instances never try to migrate the database at the same time.
+
+**Graceful shutdown**
+On SIGTERM, each process stops accepting new work, waits for running jobs to finish, then closes its database and Redis connections. If that takes longer than 20 seconds it exits anyway, which keeps it inside the 30-second limit container platforms usually allow before killing a process. A /healthz endpoint lets a load balancer or orchestrator check that the API is up.
+
+
+
 ### Security
 
 **Refresh-token rotation with revocation**
