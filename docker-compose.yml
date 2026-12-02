@@ -1,40 +1,68 @@
 # Run the whole app from this directory with: docker compose up --build
 # Expects the frontend repository to be cloned next to this one.
 # Then open http://localhost:3001 (app) and http://localhost:8025 (emails)
+
+# Shared by every service that runs the app image (migrate, app, worker, cron)
+x-app: &app
+  build:
+    # Parent directory, so the image can build both repositories (frontend and backend)
+    context: ..
+    dockerfile: Reddit-Clone-Backend/Dockerfile
+  image: reddit-clone-app
+  env_file:
+    # API keys: Voyage (required), NewsAPI and S3 (optional).
+    # Copy docker.env.example to docker.env and fill them in.
+    - path: docker.env
+      required: false
+  environment:
+    DATABASE_URI: postgres://postgres:postgres@db:5432/reddit
+    DATABASE_SSL: "false"
+    REDIS_URI: redis://redis:6379
+    CLIENT_URL: http://localhost:3001
+    PORT: 3001
+    SECRET: ${SECRET:-local-docker-secret}
+    REFRESH_SECRET: ${REFRESH_SECRET:-local-docker-refresh-secret}
+    # Emails (signup verification, password reset) are caught by Mailpit
+    BREVO_SMTP_HOST: mailpit
+    BREVO_SMTP_PORT: 1025 # 1025 is Mailpit's SMTP port, reached over the internal Docker network
+    BREVO_SMTP_USER: local
+    BREVO_SMTP_KEY: local
+    MAIL_FROM: noreply@reddit-clone.local
+
 services:
-  app:
-    build:
-      # Parent directory, so the image can build both repositories (frontend and backend)
-      context: ..
-      dockerfile: Reddit-Clone-Backend/Dockerfile
-    ports:
-      - "3001:3001"
-    env_file:
-      # API keys: Voyage (required), NewsAPI and S3 (optional).
-      # Copy docker.env.example to docker.env and fill them in.
-      - path: docker.env
-        required: false
-    environment:
-      DATABASE_URI: postgres://postgres:postgres@db:5432/reddit
-      DATABASE_SSL: "false"
-      REDIS_URI: redis://redis:6379
-      CLIENT_URL: http://localhost:3001
-      PORT: 3001
-      SECRET: ${SECRET:-local-docker-secret}
-      REFRESH_SECRET: ${REFRESH_SECRET:-local-docker-refresh-secret}
-      # Emails (signup verification, password reset) are caught by Mailpit
-      BREVO_SMTP_HOST: mailpit
-      BREVO_SMTP_PORT: 1025 # 1025 is Mailpit's SMTP port, reached over the internal Docker network
-      BREVO_SMTP_USER: local
-      BREVO_SMTP_KEY: local
-      MAIL_FROM: noreply@reddit-clone.local
+  # Runs the database migrations once, then exits. The other app services
+  # wait for it to finish successfully before starting.
+  migrate:
+    <<: *app
+    command: ["npm", "run", "db:migrate:prod"]
+    restart: "no"
     depends_on:
       db:
         condition: service_healthy
+
+  app:
+    <<: *app
+    ports:
+      - "3001:3001"
+    depends_on: &after-migrate
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       mailpit:
         condition: service_started
+
+  # BullMQ worker (image moderation)
+  worker:
+    <<: *app
+    command: ["node", "--enable-source-maps", "dist/worker.js"]
+    depends_on: *after-migrate
+
+  # Scheduled jobs (daily top-communities leaderboard). Keep to one instance.
+  cron:
+    <<: *app
+    command: ["node", "--enable-source-maps", "dist/cronjobs.js"]
+    depends_on: *after-migrate
 
   db:
     image: pgvector/pgvector:pg17

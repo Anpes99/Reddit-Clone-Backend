@@ -24,6 +24,10 @@ import notificationsRouter from "./controllers/notifications";
 connectRedis();
 const app = express();
 
+app.get("/healthz", (_req, res) => {
+  res.status(200).send("ok");
+});
+
 app.use(middleware.httpLogger);
 
 app.use(

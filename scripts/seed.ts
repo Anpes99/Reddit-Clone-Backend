@@ -19,10 +19,7 @@ import {
   SubredditLeaderboard,
   SubredditLeaderboardSubreddit,
 } from "../models/index";
-import type CommentModel from "../models/Comment";
-import type PostModel from "../models/Post";
 import type SubredditModel from "../models/Subreddit";
-import type UserModel from "../models/User";
 import { SUBREDDIT_MODERATOR_ROLE } from "../constants/subreddit.constant";
 
 const LOCAL_DATABASE_HOSTS = ["localhost", "127.0.0.1", "db"];
@@ -59,26 +56,36 @@ const loremSentences = (count: number) =>
 
 const USER_COUNT = 6;
 const SUBREDDIT_COUNT = 5;
-const POSTS_PER_SUBREDDIT = 3;
+const POSTS_PER_SUBREDDIT = 50;
+
+const getAvatarImageUrl = (seed: string) =>
+  `https://api.dicebear.com/10.x/voxel-art/svg?scale=1.25&seed=${encodeURIComponent(seed)}`;
 
 const USERS = Array.from({ length: USER_COUNT }, (_, index) => ({
   username: `demo_user${index + 1}`,
   introduction: loremSentences(1),
+  avatarImageUrl: getAvatarImageUrl(`demo_user${index + 1}`),
 }));
 
-// demo_userN creates demo_communityN. Earlier communities get more members so
-// the top communities list has a clear order. demo_user2 also moderates
-// demo_community1.
+const getIconUrl = (seed: string) =>
+  `https://api.dicebear.com/10.x/icons/svg?seed=${encodeURIComponent(seed)}`;
+
+// Communities are created by the users in turn (demo_user1 creates
+// demo_community1, wrapping around when there are more communities than
+// users). Earlier communities get more members so the top communities list
+// has a clear order. demo_user2 also moderates demo_community1.
 const SUBREDDITS = Array.from({ length: SUBREDDIT_COUNT }, (_, index) => {
-  const creator = USERS[index].username;
+  const creator = USERS[index % USER_COUNT].username;
   const others = USERS.map((u) => u.username).filter((u) => u !== creator);
+  const name = `demo_community${index + 1}`;
 
   return {
-    name: `demo_community${index + 1}`,
+    name,
     description: loremSentences(1),
+    iconUrl: getIconUrl(name),
     creator,
-    moderator: index === 0 ? USERS[1].username : undefined,
-    members: others.slice(0, USER_COUNT - 1 - index),
+    moderator: index === 0 && USER_COUNT > 1 ? USERS[1].username : undefined,
+    members: others.slice(0, Math.max(0, USER_COUNT - 1 - index)),
   };
 });
 
@@ -98,8 +105,10 @@ const createLoremComments = (
   ]);
 };
 
-const POSTS = SUBREDDITS.flatMap(({ name, creator, members }) =>
-  Array.from({ length: POSTS_PER_SUBREDDIT }, () => ({
+// Interleaved across communities so the "new" feed mixes them instead of
+// showing one community's posts in a block.
+const POSTS = Array.from({ length: POSTS_PER_SUBREDDIT }).flatMap(() =>
+  SUBREDDITS.map(({ name, creator, members }) => ({
     subreddit: name,
     author: pick([creator, ...members]),
     title: loremWords(randomInt(4, 9)),
@@ -107,6 +116,12 @@ const POSTS = SUBREDDITS.flatMap(({ name, creator, members }) =>
     comments: createLoremComments([creator, ...members], 0),
   })),
 );
+// Posts span the past week. The newest is still a few hours old, so its
+// comments (up to ~4.5 hours later) don't land in the future.
+const POST_SPAN_MINUTES = 7 * 24 * 60;
+const NEWEST_POST_AGE_MINUTES = 6 * 60;
+const POST_STEP_MINUTES =
+  (POST_SPAN_MINUTES - NEWEST_POST_AGE_MINUTES) / Math.max(1, POSTS.length - 1);
 
 // Lorem ipsum has no meaning to search for, so posts get random unit vectors
 // instead of real embeddings and the seed needs no API key. Not all zeros:
@@ -116,6 +131,64 @@ const createRandomEmbedding = () => {
   const length = Math.hypot(...values);
   return values.map((value) => value / length);
 };
+
+type SeedVote = { username: string; rating: number };
+
+// Each user other than the author votes with some probability, mostly up.
+const createVotes = (author: string): SeedVote[] =>
+  USERS.flatMap(({ username }) => {
+    if (username === author || random() < 0.35) return [];
+    return [{ username, rating: random() < 0.85 ? 1 : -1 }];
+  });
+
+const countVotes = (votes: SeedVote[]) => ({
+  upVotes: votes.filter((vote) => vote.rating === 1).length,
+  downVotes: votes.filter((vote) => vote.rating === -1).length,
+});
+
+type PlannedComment = {
+  author: string;
+  text: string;
+  createdAt: Date;
+  votes: SeedVote[];
+  replies: PlannedComment[];
+};
+
+// Each comment is posted up to 90 minutes after its parent.
+const planComments = (
+  comments: SeedComment[],
+  parentCreatedAt: Date,
+): PlannedComment[] =>
+  comments.map(([author, text, replies]) => {
+    const createdAt = moment(parentCreatedAt)
+      .add(Math.ceil(random() * 90), "minutes")
+      .toDate();
+    return {
+      author,
+      text,
+      createdAt,
+      votes: createVotes(author),
+      replies: planComments(replies, createdAt),
+    };
+  });
+
+// All random data is drawn here, before any database work, so the seed stays
+// deterministic however the inserts are batched. Newest post last.
+const PLANNED_POSTS = POSTS.map((post, index) => {
+  const createdAt = moment()
+    .subtract(
+      NEWEST_POST_AGE_MINUTES + (POSTS.length - 1 - index) * POST_STEP_MINUTES,
+      "minutes",
+    )
+    .toDate();
+  return {
+    ...post,
+    createdAt,
+    embedding: createRandomEmbedding(),
+    votes: createVotes(post.author),
+    comments: planComments(post.comments, createdAt),
+  };
+});
 
 const assertLocalDatabase = () => {
   const host = new URL(process.env.DATABASE_URI as string).hostname;
@@ -127,98 +200,18 @@ const assertLocalDatabase = () => {
   }
 };
 
-// Backdate rows so the feed spans the past week instead of the last second.
-const setCreatedAt = async (
-  table: string,
-  id: number,
-  createdAt: Date,
-  transaction: Transaction,
+// One multi-row INSERT per chunk instead of one INSERT per row. Postgres
+// returns the rows in input order, so results line up with `rows`.
+const insertInChunks = async <Row, Result>(
+  rows: Row[],
+  insert: (chunk: Row[]) => Promise<Result[]>,
+  chunkSize = 1000,
 ) => {
-  await sequelize.query(
-    `UPDATE ${table} SET created_at = :createdAt, updated_at = :createdAt WHERE id = :id`,
-    { replacements: { createdAt, id }, transaction },
-  );
-};
-
-// Each user other than the author votes with some probability, mostly up.
-// Returns the vote totals for the post or comment.
-const createVotes = async ({
-  createVote,
-  authorId,
-  users,
-}: {
-  createVote: (userId: number, rating: number) => Promise<unknown>;
-  authorId: number | null;
-  users: UserModel[];
-}) => {
-  let upVotes = 0;
-  let downVotes = 0;
-
-  for (const user of users) {
-    if (user.id === authorId || random() < 0.35) continue;
-
-    const rating = random() < 0.85 ? 1 : -1;
-    if (rating === 1) upVotes++;
-    else downVotes++;
-
-    await createVote(user.id, rating);
+  const results: Result[] = [];
+  for (let start = 0; start < rows.length; start += chunkSize) {
+    results.push(...(await insert(rows.slice(start, start + chunkSize))));
   }
-
-  return { upVotes, downVotes };
-};
-
-type CreateCommentsContext = {
-  post: PostModel;
-  parentComment: CommentModel | null;
-  createdAt: Date;
-  usersByName: Record<string, UserModel>;
-  users: UserModel[];
-};
-
-const createComments = async (
-  comments: SeedComment[],
-  { post, parentComment, createdAt, usersByName, users }: CreateCommentsContext,
-  transaction: Transaction,
-) => {
-  for (const [author, text, replies] of comments) {
-    const commentCreatedAt = moment(createdAt)
-      .add(Math.ceil(random() * 90), "minutes")
-      .toDate();
-    const comment = await Comment.create(
-      {
-        postId: post.id,
-        userId: usersByName[author].id,
-        commentId: parentComment ? parentComment.id : null,
-        directReplyToPost: !parentComment,
-        text,
-      },
-      { transaction },
-    );
-    await setCreatedAt("comments", comment.id, commentCreatedAt, transaction);
-
-    const votes = await createVotes({
-      createVote: (userId, rating) =>
-        UserRatedComments.create(
-          { userId, commentId: comment.id, rating },
-          { transaction },
-        ),
-      authorId: comment.userId,
-      users,
-    });
-    await comment.update(votes, { transaction, silent: true });
-
-    await createComments(
-      replies,
-      {
-        post,
-        parentComment: comment,
-        createdAt: commentCreatedAt,
-        usersByName,
-        users,
-      },
-      transaction,
-    );
-  }
+  return results;
 };
 
 // Replaces any leaderboard the hourly job already made for this date.
@@ -234,16 +227,20 @@ const createLeaderboard = async (
     { transaction },
   );
 
-  for (const [index, subreddit] of subreddits.entries()) {
-    await SubredditLeaderboardSubreddit.create(
-      {
-        subredditLeaderboardId: leaderboard.id,
-        subredditId: subreddit.id,
-        rank: index + 1,
-      },
-      { transaction },
-    );
-  }
+  await SubredditLeaderboardSubreddit.bulkCreate(
+    subreddits.map((subreddit, index) => ({
+      subredditLeaderboardId: leaderboard.id,
+      subredditId: subreddit.id,
+      rank: index + 1,
+    })),
+    { transaction },
+  );
+};
+
+type CommentToInsert = {
+  comment: PlannedComment;
+  postId: number;
+  parentId: number | null;
 };
 
 const seed = async () => {
@@ -260,96 +257,139 @@ const seed = async () => {
   const passwordHash = await bcrypt.hash(PASSWORD, 10);
 
   await sequelize.transaction(async (transaction) => {
-    const users: UserModel[] = [];
-    for (const { username, introduction } of USERS) {
-      users.push(
-        await User.create(
-          {
-            username,
-            introduction,
-            email: `${username}@example.com`,
-            emailVerified: true,
-            passwordHash,
-          },
-          { transaction },
-        ),
-      );
-    }
-    const usersByName = Object.fromEntries(users.map((u) => [u.username, u]));
+    const users = await User.bulkCreate(
+      USERS.map(({ username, introduction, avatarImageUrl }) => ({
+        username,
+        introduction,
+        avatarImageUrl,
+        email: `${username}@example.com`,
+        emailVerified: true,
+        passwordHash,
+      })),
+      { transaction, returning: ["id"] },
+    );
+    const userIds: Record<string, number> = Object.fromEntries(
+      USERS.map(({ username }, index) => [username, users[index].id]),
+    );
 
-    const subredditsByName: Record<string, SubredditModel> = {};
-    for (const {
-      name,
-      description,
-      creator,
-      moderator,
-      members,
-    } of SUBREDDITS) {
-      const subreddit = await Subreddit.create(
-        { name, description, creatorId: usersByName[creator].id },
-        { transaction },
-      );
-      subredditsByName[name] = subreddit;
+    const subreddits = await Subreddit.bulkCreate(
+      SUBREDDITS.map(({ name, description, iconUrl, creator }) => ({
+        name,
+        description,
+        iconUrl,
+        creatorId: userIds[creator],
+      })),
+      { transaction, returning: ["id"] },
+    );
+    const subredditIds: Record<string, number> = Object.fromEntries(
+      SUBREDDITS.map(({ name }, index) => [name, subreddits[index].id]),
+    );
 
-      await SubredditModerators.create(
+    await SubredditModerators.bulkCreate(
+      SUBREDDITS.flatMap(({ name, creator, moderator }) => [
         {
-          userId: usersByName[creator].id,
-          subredditId: subreddit.id,
+          userId: userIds[creator],
+          subredditId: subredditIds[name],
           role: SUBREDDIT_MODERATOR_ROLE.OWNER,
         },
-        { transaction },
+        ...(moderator
+          ? [
+              {
+                userId: userIds[moderator],
+                subredditId: subredditIds[name],
+                role: SUBREDDIT_MODERATOR_ROLE.MODERATOR,
+              },
+            ]
+          : []),
+      ]),
+      { transaction },
+    );
+
+    await insertInChunks(
+      SUBREDDITS.flatMap(({ name, creator, members }) =>
+        [creator, ...members].map((member) => ({
+          userId: userIds[member],
+          subredditId: subredditIds[name],
+        })),
+      ),
+      (chunk) => UserSubreddits.bulkCreate(chunk, { transaction }),
+    );
+
+    // Smaller chunks: each post carries a 512-number embedding.
+    const posts = await insertInChunks(
+      PLANNED_POSTS,
+      (chunk) =>
+        Post.bulkCreate(
+          chunk.map((post) => ({
+            title: post.title,
+            text: post.text,
+            userId: userIds[post.author],
+            subredditId: subredditIds[post.subreddit],
+            embedding: post.embedding,
+            safe: true,
+            ...countVotes(post.votes),
+            createdAt: post.createdAt,
+            updatedAt: post.createdAt,
+          })),
+          { transaction, returning: ["id"] },
+        ),
+      200,
+    );
+
+    await insertInChunks(
+      PLANNED_POSTS.flatMap((post, index) =>
+        post.votes.map(({ username, rating }) => ({
+          userId: userIds[username],
+          postId: posts[index].id,
+          rating,
+        })),
+      ),
+      (chunk) => UserRatedPosts.bulkCreate(chunk, { transaction }),
+    );
+
+    // Comments go in one reply depth at a time, since replies need their
+    // parent's id.
+    let level: CommentToInsert[] = PLANNED_POSTS.flatMap((post, index) =>
+      post.comments.map((comment) => ({
+        comment,
+        postId: posts[index].id,
+        parentId: null,
+      })),
+    );
+    while (level.length > 0) {
+      const comments = await insertInChunks(level, (chunk) =>
+        Comment.bulkCreate(
+          chunk.map(({ comment, postId, parentId }) => ({
+            postId,
+            userId: userIds[comment.author],
+            commentId: parentId,
+            directReplyToPost: parentId === null,
+            text: comment.text,
+            ...countVotes(comment.votes),
+            createdAt: comment.createdAt,
+            updatedAt: comment.createdAt,
+          })),
+          { transaction, returning: ["id"] },
+        ),
       );
-      if (moderator) {
-        await SubredditModerators.create(
-          {
-            userId: usersByName[moderator].id,
-            subredditId: subreddit.id,
-            role: SUBREDDIT_MODERATOR_ROLE.MODERATOR,
-          },
-          { transaction },
-        );
-      }
 
-      for (const member of [creator, ...members]) {
-        await UserSubreddits.create(
-          { userId: usersByName[member].id, subredditId: subreddit.id },
-          { transaction },
-        );
-      }
-    }
-
-    // Spread posts over the past week, newest last in the list.
-    for (const [index, postData] of POSTS.entries()) {
-      const createdAt = moment()
-        .subtract((POSTS.length - index) * 11, "hours")
-        .toDate();
-      const post = await Post.create(
-        {
-          title: postData.title,
-          text: postData.text,
-          userId: usersByName[postData.author].id,
-          subredditId: subredditsByName[postData.subreddit].id,
-          embedding: createRandomEmbedding(),
-        },
-        { transaction },
+      await insertInChunks(
+        level.flatMap(({ comment }, index) =>
+          comment.votes.map(({ username, rating }) => ({
+            userId: userIds[username],
+            commentId: comments[index].id,
+            rating,
+          })),
+        ),
+        (chunk) => UserRatedComments.bulkCreate(chunk, { transaction }),
       );
-      await setCreatedAt("posts", post.id, createdAt, transaction);
 
-      const votes = await createVotes({
-        createVote: (userId, rating) =>
-          UserRatedPosts.create(
-            { userId, postId: post.id, rating },
-            { transaction },
-          ),
-        authorId: post.userId,
-        users,
-      });
-      await post.update(votes, { transaction, silent: true });
-
-      await createComments(
-        postData.comments,
-        { post, parentComment: null, createdAt, usersByName, users },
-        transaction,
+      level = level.flatMap(({ comment, postId }, index) =>
+        comment.replies.map((reply) => ({
+          comment: reply,
+          postId,
+          parentId: comments[index].id,
+        })),
       );
     }
 
@@ -362,7 +402,8 @@ const seed = async () => {
       ],
       transaction,
     });
-    const lastWeek = [ranked[1], ranked[0], ...ranked.slice(2)];
+    const lastWeek =
+      ranked.length > 1 ? [ranked[1], ranked[0], ...ranked.slice(2)] : ranked;
     await createLeaderboard(
       moment().subtract(7, "days").format("YYYY-MM-DD"),
       lastWeek,

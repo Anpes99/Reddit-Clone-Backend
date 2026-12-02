@@ -32,7 +32,7 @@ type SightengineResponse = {
   "self-harm"?: { prob?: number };
 };
 
-const worker = new Worker<ModerationJobData, ModerationJobResult>(
+export const worker = new Worker<ModerationJobData, ModerationJobResult>(
   "image-moderation",
 
   async (job) => {

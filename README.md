@@ -48,6 +48,18 @@ The trending section on the home page shows headlines from NewsAPI, and every ar
 **Centralized error handling and structured logging**
 Every failure goes through a single Express error handler, so the API always answers with the same `{ code, message, details }` shape, whether it's a 404, an auth failure, a validation error, a CSRF rejection or a rate limit. Unexpected errors are logged on the server and the client only gets a generic 500, so internal details never leak. Pino logs every request, as readable output in development and JSON in production.
 
+### Scalability
+**Stateless API that runs as multiple instances**
+The API keeps no state in memory, so several copies can run behind a load balancer. The Socket.IO Redis adapter delivers live vote updates to viewers on every instance. The count of users viewing a subreddit lives in a Redis sorted set: entries older than 60 seconds are dropped, and each instance pushes the count only to its own connected viewers. Rate limits, refresh tokens and cached news moderation results are already stored in Redis, so they apply across instances too.
+
+**Separate processes for the API, the worker and scheduled jobs**
+The image moderation worker and the scheduled jobs each run in their own process with their own entry point, so they can be scaled or restarted without touching the API. Migrations are a separate command, so multiple API instances never try to migrate the database at the same time.
+
+**Graceful shutdown**
+On SIGTERM, each process stops accepting new work, waits for running jobs to finish, then closes its database and Redis connections. If that takes longer than 20 seconds it exits anyway, which keeps it inside the 30-second limit container platforms usually allow before killing a process. A /healthz endpoint lets a load balancer or orchestrator check that the API is up.
+
+
+
 ### Security
 
 **Refresh-token rotation with revocation**
@@ -182,7 +194,7 @@ cp docker.env.example docker.env
 docker compose up --build
 ```
 
-This starts PostgreSQL (with pgvector), Redis and the app (including the image moderation worker), runs the migrations, and serves the production build at `http://localhost:3001`. Sign-up verification and password reset emails are caught by Mailpit at `http://localhost:8025`. Image uploads also need S3 credentials in `docker.env`. Stop with `docker compose down` (add `-v` to also delete the database).
+This starts PostgreSQL (with pgvector) and Redis, runs the migrations once (`migrate` service), then starts the API (`app`), the image moderation worker (`worker`) and the scheduled jobs (`cron`), and serves the production build at `http://localhost:3001`. Sign-up verification and password reset emails are caught by Mailpit at `http://localhost:8025`. Image uploads also need S3 credentials in `docker.env`. Stop with `docker compose down` (add `-v` to also delete the database).
 
 To fill the app with demo users, communities, posts, comments and votes, run this while it's up:
 
@@ -218,7 +230,14 @@ npm run db:migrate:dev
 npm run dev
 ```
 
-In a second terminal, start the frontend:
+The image moderation worker and the scheduled jobs run as separate processes. Start each in its own terminal from `Reddit-Clone-Backend` when you need them (image posts stay pending without the worker):
+
+```bash
+npm run dev:worker
+npm run dev:cron
+```
+
+In another terminal, start the frontend:
 
 ```bash
 cd Reddit-Clone-Frontend
