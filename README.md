@@ -6,6 +6,11 @@ A Reddit-style community platform built end to end with **React, Redux Toolkit, 
 
 **[Live demo](https://reddit-clone-app-1234512345-fecf0e20e036.herokuapp.com/)** · [Frontend repository](https://github.com/Anpes99/Reddit-Clone-Frontend) · [Backend repository](https://github.com/Anpes99/Reddit-Clone-Backend)
 
+| Demo login   |             |
+| ------------ | ----------- |
+| **Username** | `demo_user` |
+| **Password** | `password`  |
+
 ## Demo video
 ### Part 1 – Full Application Walkthrough (11 minutes)
 Logged-in user, homepage, responsive layout, navigation sidebar, user joined subreddits list, subreddit pages, subreddit and user hovercards, user page (overview/posts/comments feeds), creating new post and comment, editing comment, deleting comment, nested comments, post/comment votes, semantic search, fuzzy search sorted by newest, fuzzy subreddit search, creating new subreddit, subreddit settings edit (icon, background image, description), editing and deleting a post.
@@ -20,12 +25,6 @@ New user creation, email verification, log in, editing user settings (avatar img
 ![Watch Part 2](https://img.youtube.com/vi/YZEjl5ZtK-w/maxresdefault.jpg)
 
 [▶ Watch Part 2 on YouTube (7 min)](https://youtu.be/YZEjl5ZtK-w)
-
-
-| Demo login   |             |
-| ------------ | ----------- |
-| **Username** | `demo_user` |
-| **Password** | `password`  |
 
 ## Tech Stack
 
