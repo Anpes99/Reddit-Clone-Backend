@@ -18,7 +18,7 @@ newsRouter.get("", async (req, res, next) => {
     }
 
     const result = await axios.get<NewsApiTopHeadlinesResponse>(
-      `https://newsapi.org/v2/top-headlines?pageSize=30&country=us&apiKey=${process.env.NEWS_API_KEY}`,
+      `https://newsapi.org/v2/top-headlines?pageSize=12&country=us&apiKey=${process.env.NEWS_API_KEY}`,
     );
 
     const articles = result.data.articles.filter(
