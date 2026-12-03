@@ -11,6 +11,21 @@ A Reddit-style community platform built end to end with **React, Redux Toolkit, 
 | **Username** | `demo_user` |
 | **Password** | `password`  |
 
+## Demo video
+### Part 1 – Full Application Walkthrough (11 minutes)
+Logged-in user, homepage, responsive layout, navigation sidebar, user joined subreddits list, subreddit pages, subreddit and user hovercards, user page (overview/posts/comments feeds), creating new post and comment, editing comment, deleting comment, nested comments, post/comment votes, semantic search, fuzzy search sorted by newest, fuzzy subreddit search, creating new subreddit, subreddit settings edit (icon, background image, description), editing and deleting a post.
+
+![Watch Part 1](https://img.youtube.com/vi/Ra89pdvbyjE/maxresdefault.jpg)
+
+[▶ Watch Part 1 on YouTube (11 min)](https://youtu.be/Ra89pdvbyjE)
+
+### Part 2 – Full Application Walkthrough (7 minutes)
+New user creation, email verification, log in, editing user settings (avatar img, introduction and profile page background image), forgotten password recovery and new user creating subreddit, joining subreddits, creating post and comment.
+
+![Watch Part 2](https://img.youtube.com/vi/YZEjl5ZtK-w/maxresdefault.jpg)
+
+[▶ Watch Part 2 on YouTube (7 min)](https://youtu.be/YZEjl5ZtK-w)
+
 ## Tech Stack
 
 - **Frontend:** React 18, Redux Toolkit, React Router, Tailwind CSS, Material UI, Formik + Yup, Socket.IO client
@@ -145,20 +160,6 @@ Backend tests use a separate test database and refuse to run if it points at the
 ### Responsive layout
 <img width="785" height="330" alt="Responsive homepage" src="https://github.com/user-attachments/assets/38550ff2-4667-4656-86a0-8419ff32f1c4" />
 
-### Subreddit creation and customization
-<img width="800" height="450" alt="Subreddit creation" src="https://github.com/user-attachments/assets/ac979222-11fa-4877-a8f9-0712b7ee2c4e" />
-
-### User creation and customization
-<img width="800" height="450" alt="User creation" src="https://github.com/user-attachments/assets/d1fb21e2-8e20-403a-947e-0c4b37474838" />
-
-### Post creation
-<img width="578" height="328" alt="Post creation" src="https://github.com/user-attachments/assets/4395a951-ba95-48a8-8430-7e5596b078e5" />
-
-### Post page and nested comments
-<img width="800" height="450" alt="Post page" src="https://github.com/user-attachments/assets/154f6507-67a7-4ac2-ab38-ee17e5e6a916" />
-
-### Search page and semantic search
-<img width="355" height="638" alt="Search page" src="https://github.com/user-attachments/assets/c1c08007-1050-4632-9ce2-eb06f1962970" />
 
 ## Architecture
 
