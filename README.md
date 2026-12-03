@@ -165,8 +165,7 @@ Backend tests use a separate test database and refuse to run if it points at the
 <img width="800" height="450" alt="Subreddit creation" src="https://github.com/user-attachments/assets/ac979222-11fa-4877-a8f9-0712b7ee2c4e" />
 
 ### User creation, email verification and user customization
-<img width="800" height="426" alt="signup-verification-user-page" src="https://github.com/user-attachments/assets/4bfdf9db-c065-443c-9e8d-d34df490cd6a" />
-
+<img width="640" height="426" alt="signup-verification-user-page1" src="https://github.com/user-attachments/assets/f77a5874-686d-47f2-9dd2-af354569cd97" />
 
 ### Post creation
 <img width="578" height="328" alt="Post creation" src="https://github.com/user-attachments/assets/4395a951-ba95-48a8-8430-7e5596b078e5" />
