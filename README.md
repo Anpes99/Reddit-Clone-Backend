@@ -161,20 +161,6 @@ Backend tests use a separate test database and refuse to run if it points at the
 ### Responsive layout
 <img width="785" height="330" alt="Responsive homepage" src="https://github.com/user-attachments/assets/38550ff2-4667-4656-86a0-8419ff32f1c4" />
 
-### Subreddit creation and customization
-<img width="800" height="450" alt="Subreddit creation" src="https://github.com/user-attachments/assets/ac979222-11fa-4877-a8f9-0712b7ee2c4e" />
-
-### User creation, email verification and user customization
-<img width="640" height="426" alt="signup-verification-user-page1" src="https://github.com/user-attachments/assets/f77a5874-686d-47f2-9dd2-af354569cd97" />
-
-### Post creation
-<img width="578" height="328" alt="Post creation" src="https://github.com/user-attachments/assets/4395a951-ba95-48a8-8430-7e5596b078e5" />
-
-### Post page and nested comments
-<img width="800" height="450" alt="Post page" src="https://github.com/user-attachments/assets/154f6507-67a7-4ac2-ab38-ee17e5e6a916" />
-
-### Search page and semantic search
-<img width="355" height="638" alt="Search page" src="https://github.com/user-attachments/assets/c1c08007-1050-4632-9ce2-eb06f1962970" />
 
 ## Architecture
 
