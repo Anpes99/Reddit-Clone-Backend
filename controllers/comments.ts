@@ -1,6 +1,9 @@
 import { Router, type Request } from "express";
+import { Op, type Order } from "sequelize";
 import { hasSubredditPermission } from "../config/subreddit-moderator-permissions";
 import { DELETED_COMMENT_TEXT } from "../constants/comment.constant";
+import { COMMENTS_SORT_BY } from "../constants/post.constant";
+import { SORT_ORDER } from "../constants/sort-order.constant";
 import { SUBREDDIT_PERMISSIONS } from "../constants/subreddit.constant";
 import { AppError } from "../errors";
 import { Comment, Post, SubredditModerators, User } from "../models/index";
@@ -8,13 +11,17 @@ import { sequelize } from "../utils/db";
 import { validate, requireAuth } from "../utils/middleware/middleware";
 import { createCommentRequestLimiter } from "../utils/middleware/requestRateLimiters";
 import {
+  getPostCommentsSchema,
   postNewPostCommentSchema,
   updateCommentSchema,
+  type GetPostCommentsQuery,
   type PostNewPostCommentBody,
   type UpdateCommentBody,
 } from "../validators/comment.validator";
 
 const commentRouter = Router();
+
+const POST_COMMENTS_PAGE_SIZE = 20;
 
 commentRouter.post(
   "/",
@@ -73,6 +80,97 @@ commentRouter.post(
     });
 
     return res.json("comment created");
+  },
+);
+
+// Top level comments of a post, one cursor page at a time.
+commentRouter.get(
+  "/post/:postId",
+  validate(getPostCommentsSchema, "query"),
+  async (
+    req: Request<{ postId: string }, unknown, unknown, GetPostCommentsQuery>,
+    res,
+  ) => {
+    const { cursor } = req.query;
+    const order = req.query.order || SORT_ORDER.DESC;
+    const sortBy = req.query.sortBy || COMMENTS_SORT_BY.UP_VOTES;
+
+    const post = await Post.findOne({
+      where: { id: req.params.postId, safe: true },
+      attributes: ["id"],
+    });
+    if (!post) {
+      throw new AppError({
+        status: 404,
+        code: "POST_NOT_FOUND",
+        message: "post not found",
+        details: {},
+      });
+    }
+
+    const createdAtMs = `date_trunc('milliseconds', "comment"."created_at")`;
+    const comparison = order === SORT_ORDER.ASC ? ">" : "<";
+
+    let orderBy: Order;
+    let cursorCondition: string | null = null;
+
+    if (sortBy === COMMENTS_SORT_BY.UP_VOTES) {
+      orderBy = [
+        [
+          sequelize.literal('"comment"."up_votes"-"comment"."down_votes"'),
+          order,
+        ],
+        [sequelize.literal(createdAtMs), order],
+        ["id", order],
+      ];
+      if (cursor) {
+        cursorCondition = `("comment"."up_votes" - "comment"."down_votes", ${createdAtMs}, "comment"."id") ${comparison} (${cursor.score}, ${sequelize.escape(cursor.createdAt)}, ${cursor.id})`;
+      }
+    } else if (sortBy === COMMENTS_SORT_BY.CREATED_AT) {
+      orderBy = [
+        [sequelize.literal(createdAtMs), order],
+        ["id", order],
+      ];
+      if (cursor) {
+        cursorCondition = `(${createdAtMs}, "comment"."id") ${comparison} (${sequelize.escape(cursor.createdAt)}, ${cursor.id})`;
+      }
+    } else {
+      throw new Error(`unknown comment sortBy: ${String(sortBy)}`);
+    }
+
+    const rows = await Comment.findAll({
+      where: {
+        postId: post.id,
+        directReplyToPost: true,
+        ...(cursorCondition && {
+          [Op.and]: [sequelize.literal(cursorCondition)],
+        }),
+      },
+      include: [
+        {
+          model: User,
+          attributes: ["username", "avatarImageUrl"],
+          required: true,
+        },
+      ],
+      order: orderBy,
+      limit: POST_COMMENTS_PAGE_SIZE + 1,
+    });
+
+    const comments = rows.slice(0, POST_COMMENTS_PAGE_SIZE);
+    const cursorComment = comments[comments.length - 1];
+    const nextCursor =
+      rows.length > POST_COMMENTS_PAGE_SIZE
+        ? {
+            ...(sortBy === COMMENTS_SORT_BY.UP_VOTES && {
+              score: cursorComment.upVotes - cursorComment.downVotes,
+            }),
+            createdAt: cursorComment.createdAt,
+            id: cursorComment.id,
+          }
+        : null;
+
+    return res.send({ comments, nextCursor });
   },
 );
 

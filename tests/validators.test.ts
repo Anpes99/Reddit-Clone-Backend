@@ -1,8 +1,11 @@
 import type Joi from "joi";
-import { postNewPostCommentSchema } from "../validators/comment.validator";
+import {
+  getPostCommentsSchema,
+  postNewPostCommentSchema,
+} from "../validators/comment.validator";
 import { updateLoggedInUserSchema } from "../validators/loggedInUser.validator";
 import { loginSchema } from "../validators/login.validator";
-import { getPostSchema, postNewPostSchema } from "../validators/post.validator";
+import { postNewPostSchema } from "../validators/post.validator";
 import {
   searchPostsSchema,
   searchSubredditsSchema,
@@ -132,14 +135,14 @@ describe("loginSchema", () => {
 
 describe("post schemas", () => {
   it("accepts supported comment sort options", () => {
-    expectValid(getPostSchema, { order: "ASC", sortBy: "upVotes" });
+    expectValid(getPostCommentsSchema, { order: "ASC", sortBy: "upVotes" });
   });
 
   it.each([
     ["an unsupported order", { order: "SIDEWAYS" }, ["order"]],
     ["an unsupported sortBy column", { sortBy: "password_hash" }, ["sortBy"]],
-  ])("rejects %s when fetching a post", (description, input, path) => {
-    expectInvalid(getPostSchema, input, path);
+  ])("rejects %s when fetching post comments", (description, input, path) => {
+    expectInvalid(getPostCommentsSchema, input, path);
   });
 
   it("accepts a new post with an image URL", () => {
