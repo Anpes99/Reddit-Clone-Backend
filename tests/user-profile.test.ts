@@ -232,7 +232,10 @@ describe("GET /users/:username/feed", () => {
     expect(Post.findAll).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { userId: 12, safe: true },
-        order: [["createdAt", "DESC"]],
+        order: [
+          ["createdAt", "DESC"],
+          ["id", "DESC"],
+        ],
         offset: 5,
         limit: 10,
         include: expect.arrayContaining([
@@ -267,6 +270,7 @@ describe("GET /users/:username/feed", () => {
         order: [
           [{ literal: '"up_votes"-"down_votes"' }, "desc"],
           ["createdAt", "DESC"],
+          ["id", "DESC"],
         ],
         offset: 0,
         limit: 10,
@@ -324,6 +328,7 @@ describe("GET /users/:username/feed", () => {
         order: [
           [{ literal: 'comment."up_votes"-comment."down_votes"' }, "DESC"],
           ["createdAt", "DESC"],
+          ["id", "DESC"],
         ],
         offset: 10,
         limit: 10,

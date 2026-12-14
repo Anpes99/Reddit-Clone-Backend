@@ -187,8 +187,12 @@ usersRouter.get(
             ? [
                 [sequelize.literal('"up_votes"-"down_votes"'), "desc"],
                 ["createdAt", "DESC"],
+                ["id", "DESC"],
               ]
-            : [["createdAt", SORT_ORDER.DESC]],
+            : [
+                ["createdAt", SORT_ORDER.DESC],
+                ["id", "DESC"],
+              ],
         offset,
         limit: 10,
         include: [
@@ -229,8 +233,12 @@ usersRouter.get(
                   "DESC",
                 ],
                 ["createdAt", "DESC"],
+                ["id", "DESC"],
               ]
-            : [["createdAt", SORT_ORDER.DESC]],
+            : [
+                ["createdAt", SORT_ORDER.DESC],
+                ["id", "DESC"],
+              ],
         offset,
         limit: 10,
         include: [

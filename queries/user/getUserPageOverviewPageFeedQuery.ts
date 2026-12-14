@@ -109,7 +109,7 @@ SELECT
   "user",
   post
 FROM combined
-ORDER BY "createdAt" DESC
+ORDER BY "createdAt" DESC, type DESC, (data->>'id')::int DESC
 LIMIT 10
 OFFSET :offset;
 `;
