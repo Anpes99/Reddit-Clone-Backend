@@ -182,8 +182,8 @@ describe("search schemas", () => {
     ["a negative offset", { offset: -1 }, ["offset"]],
     ["an unknown order type", { orderType: "RANDOM" }, ["orderType"]],
     [
-      "an oversized previous embedding",
-      { prevSearchWordEmbedding: "a".repeat(10001) },
+      "a client supplied embedding",
+      { prevSearchWordEmbedding: "[0.1]" },
       ["prevSearchWordEmbedding"],
     ],
   ])("rejects a post search with %s", (description, overrides, path) => {

@@ -19,6 +19,7 @@ jest.mock("../utils/middleware/middleware", () =>
 
 jest.mock("../constants/post.constant.js", () => ({
   POSTS_ORDER_TYPE: { TOP: "TOP", NEW: "NEW" },
+  SEARCH_TOP_K: 300,
 }));
 
 jest.mock("../constants/sort-order.constant.js", () => ({
@@ -27,11 +28,25 @@ jest.mock("../constants/sort-order.constant.js", () => ({
 
 jest.mock("../constants/subreddit.constant.js", () => ({
   SUBREDDIT_ORDER_BY_TYPES: { MEMBER_COUNT: "MEMBER_COUNT" },
+  SEARCH_SUBREDDITS_MAX_RESULTS: 250,
 }));
 
 jest.mock("../utils/embeddings", () => ({
   generateEmbedding: jest.fn(),
 }));
+
+jest.mock("../utils/redis", () => {
+  const store = new Map<string, string>();
+  return {
+    redisClient: {
+      get: jest.fn(async (key: string) => store.get(key) ?? null),
+      set: jest.fn(async (key: string, value: string) => {
+        store.set(key, value);
+        return "OK";
+      }),
+    },
+  };
+});
 
 jest.mock("../websockets/onlineCount", () => ({
   getOnlineSubredditUserCount: jest.fn(),
@@ -227,23 +242,32 @@ beforeEach(() => {
   (generateEmbedding as jest.Mock).mockResolvedValue(queryVector);
 });
 
-test("top post search ranks the exact vector match first in PostgreSQL", async () => {
-  const response = await searchPosts({
-    searchQuery: "semantic test query",
+test("top post search ranks the exact vector match first in PostgreSQL and pages from the cache", async () => {
+  const searchQuery = `semantic test query ${crypto.randomUUID()}`;
+  const firstPage = await searchPosts({
+    searchQuery,
     offset: 0,
     limit: 1,
     orderType: "TOP",
   });
 
-  expect(response.statusCode).toBe(200);
-  expect(generateEmbedding).toHaveBeenCalledWith(
-    "'semantic test query'",
-    "query",
-  );
-  expect(response.body.posts).toHaveLength(1);
-  expect(response.body.posts[0].id).toBe(exactMatchPostId);
-  expect(response.body.posts[0].title).toMatch(/^Exact semantic match /);
-  expect(response.body.posts[0]).not.toHaveProperty("embedding");
-  expect(Number(response.body.totalCount)).toBeGreaterThanOrEqual(2);
-  expect(response.body.searchWordEmbedding).toBe(`[${queryVector.join(",")}]`);
+  expect(firstPage.statusCode).toBe(200);
+  expect(generateEmbedding).toHaveBeenCalledWith(searchQuery, "query");
+  expect(firstPage.body.posts).toHaveLength(1);
+  expect(firstPage.body.posts[0].id).toBe(exactMatchPostId);
+  expect(firstPage.body.posts[0].title).toMatch(/^Exact semantic match /);
+  expect(firstPage.body.posts[0]).not.toHaveProperty("embedding");
+  expect(firstPage.body.nextOffset).toBe(1);
+
+  const secondPage = await searchPosts({
+    searchQuery,
+    offset: 1,
+    limit: 1,
+    orderType: "TOP",
+  });
+
+  expect(secondPage.statusCode).toBe(200);
+  expect(generateEmbedding).toHaveBeenCalledTimes(1);
+  expect(secondPage.body.posts).toHaveLength(1);
+  expect(secondPage.body.posts[0].id).not.toBe(exactMatchPostId);
 });

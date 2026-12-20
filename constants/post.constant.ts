@@ -12,6 +12,9 @@ export const POSTS_ORDER_TYPE = Object.freeze({
 export type PostsOrderType =
   (typeof POSTS_ORDER_TYPE)[keyof typeof POSTS_ORDER_TYPE];
 
+// How many ranked results a TOP search keeps; pagination stops here
+export const SEARCH_TOP_K = 300;
+
 export const POST_MODERATION_STATUS = Object.freeze({
   PENDING: "pending",
   COMPLETED: "completed",
