@@ -1,85 +1,45 @@
 import { Router, type Request } from "express";
-import type { FindOptions, InferAttributes } from "sequelize";
 import { POST_MODERATION_STATUS } from "../constants/post.constant";
 import { AppError } from "../errors";
 import { hasSubredditPermission } from "../config/subreddit-moderator-permissions";
 import { SUBREDDIT_PERMISSIONS } from "../constants/subreddit.constant";
-import {
-  User,
-  Comment,
-  Post,
-  Subreddit,
-  SubredditModerators,
-} from "../models/index";
+import { User, Post, Subreddit, SubredditModerators } from "../models/index";
 import { moderationQueue } from "../queues/moderation.queue";
-import { sequelize } from "../utils/db";
 import { generateEmbedding } from "../utils/embeddings";
 import { validate, requireAuth } from "../utils/middleware/middleware";
 import { createPostRequestLimiter } from "../utils/middleware/requestRateLimiters";
 import {
-  getPostSchema,
   postNewPostSchema,
   updatePostSchema,
-  type GetPostQuery,
   type PostNewPostBody,
   type UpdatePostBody,
 } from "../validators/post.validator";
 
 const postsRouter = Router();
 
-postsRouter.get(
-  "/:id",
-  validate(getPostSchema, "query"),
-  async (req: Request<{ id: string }, unknown, unknown, GetPostQuery>, res) => {
-    const order = req.query.order;
-    const sortBy = req.query.sortBy;
-
-    const options: FindOptions<InferAttributes<Post>> = {
-      where: { id: req.params.id, safe: true },
-      attributes: { exclude: ["embedding"] },
-      include: [
-        {
-          model: Comment,
-          where: { directReplyToPost: true },
-          include: [
-            {
-              model: User,
-              attributes: ["username", "avatarImageUrl"],
-              required: true,
-            },
-          ],
-          required: false,
-        },
-        { model: Subreddit, as: "subreddit", required: false },
-        {
-          model: User,
-          attributes: ["username"],
-          required: true,
-        },
-      ],
-      order:
-        sortBy === "upVotes" || !sortBy
-          ? [
-              [
-                sequelize.literal('comments."up_votes"-comments."down_votes"'),
-                order || "DESC",
-              ],
-            ]
-          : [[Comment, sortBy, order || "DESC"]],
-    };
-
-    const post = await Post.findOne(options);
-    if (!post) {
-      throw new AppError({
-        status: 404,
-        code: "POST_NOT_FOUND",
-        message: "post not found",
-        details: {},
-      });
-    }
-    return res.send({ post });
-  },
-);
+postsRouter.get("/:id", async (req: Request<{ id: string }>, res) => {
+  const post = await Post.findOne({
+    where: { id: req.params.id, safe: true },
+    attributes: { exclude: ["embedding"] },
+    include: [
+      { model: Subreddit, as: "subreddit", required: false },
+      {
+        model: User,
+        attributes: ["username"],
+        required: true,
+      },
+    ],
+  });
+  if (!post) {
+    throw new AppError({
+      status: 404,
+      code: "POST_NOT_FOUND",
+      message: "post not found",
+      details: {},
+    });
+  }
+  return res.send({ post });
+});
 
 postsRouter.post(
   "/",

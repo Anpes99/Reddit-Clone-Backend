@@ -5,6 +5,10 @@ import {
   type UserPageContentSortByType,
   type UserPageContentType,
 } from "../constants/user.constant.js";
+import {
+  createdAtCursorKeys,
+  type CreatedAtCursor,
+} from "./cursor.validator.js";
 
 export type PostNewUserBody = {
   username: string;
@@ -26,23 +30,41 @@ export const postNewUserSchema = Joi.object<PostNewUserBody>({
   password: Joi.string().min(4).max(128).required(),
 }).unknown(false);
 
+export type UserFeedCursor = CreatedAtCursor & {
+  score?: number;
+  type?: "post" | "comment";
+};
+
 export type GetUserPostsAndCommentsFeedQuery = {
-  offset: number;
+  cursor?: UserFeedCursor;
   contentType: UserPageContentType;
   sortByType?: UserPageContentSortByType;
-  getTotalCount: boolean;
 };
 
 export const getUserPostsAndCommentsFeedSchema =
   Joi.object<GetUserPostsAndCommentsFeedQuery>({
-    offset: Joi.number().integer().default(0),
+    cursor: Joi.object<UserFeedCursor>({
+      ...createdAtCursorKeys,
+      score: Joi.number()
+        .integer()
+        .when("/contentType", {
+          not: USER_PAGE_CONTENT_TYPES.OVERVIEW,
+          then: Joi.when("/sortByType", {
+            is: USER_PAGE_CONTENT_SORT_BY_TYPES.TOP,
+            then: Joi.required(),
+          }),
+        }),
+      type: Joi.string().valid("post", "comment").when("/contentType", {
+        is: USER_PAGE_CONTENT_TYPES.OVERVIEW,
+        then: Joi.required(),
+      }),
+    }).unknown(false),
     contentType: Joi.string()
       .valid(...Object.values(USER_PAGE_CONTENT_TYPES))
       .required(),
     sortByType: Joi.string().valid(
       ...Object.values(USER_PAGE_CONTENT_SORT_BY_TYPES),
     ),
-    getTotalCount: Joi.boolean().default(false),
   }).unknown(false);
 
 export type ForgottenPasswordBody = {

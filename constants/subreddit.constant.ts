@@ -4,6 +4,8 @@ export const SUBREDDIT_ORDER_BY_TYPES = Object.freeze({
 export type SubredditOrderByType =
   (typeof SUBREDDIT_ORDER_BY_TYPES)[keyof typeof SUBREDDIT_ORDER_BY_TYPES];
 
+export const SEARCH_SUBREDDITS_MAX_RESULTS = 250;
+
 export const SUBREDDIT_MODERATOR_ROLE = Object.freeze({
   OWNER: "owner",
   MODERATOR: "moderator",

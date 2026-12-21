@@ -15,20 +15,27 @@ export type VoteCallback = (result: {
   newRating?: number;
 }) => void;
 
-export type FetchPostsCallback = (result: {
+export type PostsCursor = { createdAt: string; id: Post["id"] };
+
+export type FetchNewPostsCallback = (result: {
   posts: Post[];
-  totalCount: number;
+  nextCursor: PostsCursor | null;
 }) => void;
 
-export type FetchMorePostsPayload = {
-  order?: string;
-  sortBy?: string;
-  offset?: number;
+export type FetchNewPostsPayload = {
+  cursor?: PostsCursor | null;
   subredditId?: Subreddit["id"];
 };
 
+export type TopPostsCursor = PostsCursor & { score: number };
+
+export type FetchTopPostsCallback = (result: {
+  posts: Post[];
+  nextCursor: TopPostsCursor | null;
+}) => void;
+
 export type FetchTopPostsPayload = {
-  offset?: number;
+  cursor?: TopPostsCursor | null;
   subredditId?: Subreddit["id"];
 };
 
@@ -37,13 +44,13 @@ export type ClientToServerEvents = {
   dislikePost: (payload: { postId: Post["id"] }, cb: VoteCallback) => void;
   likeComment: (payload: { commentId: Comment["id"] }) => void;
   dislikeComment: (payload: { commentId: Comment["id"] }) => void;
-  fetch_more_posts: (
-    payload: FetchMorePostsPayload,
-    cb: FetchPostsCallback,
+  fetch_new_posts: (
+    payload: FetchNewPostsPayload,
+    cb: FetchNewPostsCallback,
   ) => void;
   fetch_top_posts: (
     payload: FetchTopPostsPayload,
-    cb: FetchPostsCallback,
+    cb: FetchTopPostsCallback,
   ) => void;
   "subreddit:view": (payload: { subredditName: Subreddit["name"] }) => void;
   "presence:refresh": () => void;

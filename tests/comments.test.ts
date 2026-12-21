@@ -2,6 +2,7 @@ import "express-async-errors";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import express from "express";
+import { Op } from "sequelize";
 import type { NextFunction, Request, Response } from "express";
 
 jest.mock("../models/index", () => ({
@@ -10,7 +11,17 @@ jest.mock("../models/index", () => ({
     findAll: jest.fn(),
     create: jest.fn(),
   },
+  Post: {
+    findOne: jest.fn(),
+  },
   User: {},
+}));
+
+jest.mock("../utils/db", () => ({
+  sequelize: {
+    literal: jest.fn((sql: string) => ({ val: sql })),
+    escape: jest.fn((value: Date) => `'${value.toISOString()}'`),
+  },
 }));
 
 jest.mock("../config/subreddit-moderator-permissions", () => ({
@@ -36,7 +47,7 @@ jest.mock("../utils/middleware/requestRateLimiters", () => ({
   ) => next(),
 }));
 
-import { Comment } from "../models/index";
+import { Comment, Post } from "../models/index";
 import { User } from "../models/index";
 import commentRouter from "../controllers/comments";
 import { errorHandler } from "../utils/middleware/middleware";
@@ -260,5 +271,69 @@ test("retrieves replies for a parent comment with author details", async () => {
       ],
       ["createdAt", "ASC"],
     ],
+  });
+});
+
+describe("GET /post/:postId", () => {
+  const makeComments = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      id: 100 - i,
+      upVotes: 5,
+      downVotes: 1,
+      createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, 30 - i)),
+    }));
+
+  beforeEach(() => {
+    asMock(Post.findOne).mockResolvedValue({ id: 56 });
+  });
+
+  it("returns the first 20 top comments and the next cursor", async () => {
+    asMock(Comment.findAll).mockResolvedValue(makeComments(21));
+
+    const response = await request("GET", "/post/56");
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body.comments).toHaveLength(20);
+    expect(response.body.nextCursor).toEqual({
+      score: 4,
+      createdAt: "2026-01-01T00:00:11.000Z",
+      id: 81,
+    });
+    expect(Comment.findAll).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { postId: 56, directReplyToPost: true },
+        order: [
+          [{ val: '"comment"."up_votes"-"comment"."down_votes"' }, "DESC"],
+          [
+            { val: `date_trunc('milliseconds', "comment"."created_at")` },
+            "DESC",
+          ],
+          ["id", "DESC"],
+        ],
+        limit: 21,
+      }),
+    );
+  });
+
+  it("pages oldest comments forwards in time", async () => {
+    asMock(Comment.findAll).mockResolvedValue([]);
+
+    const response = await request(
+      "GET",
+      "/post/56?sortBy=createdAt&order=ASC&cursor[createdAt]=2026-01-01T00:00:11.000Z&cursor[id]=81",
+    );
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toEqual({ comments: [], nextCursor: null });
+    const { where, order } = asMock(Comment.findAll).mock.calls[0][0];
+    expect(where[Op.and]).toEqual([
+      {
+        val: '(date_trunc(\'milliseconds\', "comment"."created_at"), "comment"."id") > (\'2026-01-01T00:00:11.000Z\', 81)',
+      },
+    ]);
+    expect(order).toEqual([
+      [{ val: `date_trunc('milliseconds', "comment"."created_at")` }, "ASC"],
+      ["id", "ASC"],
+    ]);
   });
 });

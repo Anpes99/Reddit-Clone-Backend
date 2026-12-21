@@ -72,15 +72,8 @@ jest.mock("../queues/moderation.queue", () => ({
   moderationQueue: { add: jest.fn() },
 }));
 
-import {
-  User,
-  Comment,
-  Post,
-  Subreddit,
-  SubredditModerators,
-} from "../models/index";
+import { User, Post, Subreddit, SubredditModerators } from "../models/index";
 import { hasSubredditPermission } from "../config/subreddit-moderator-permissions";
-import { sequelize } from "../utils/db";
 import { generateEmbedding } from "../utils/embeddings";
 import { moderationQueue } from "../queues/moderation.queue";
 import postsRouter from "../controllers/posts";
@@ -245,7 +238,7 @@ describe("POST /posts", () => {
 });
 
 describe("GET /posts/:id", () => {
-  it("retrieves the post with its direct comments and default comment ordering", async () => {
+  it("retrieves the post without its comments", async () => {
     const post = { id: 56, title: "A useful title" };
     asMock(Post.findOne).mockResolvedValue(post);
 
@@ -253,56 +246,18 @@ describe("GET /posts/:id", () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.body).toEqual({ post });
-    expect(Post.findOne).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: "56", safe: true },
-        include: [
-          {
-            model: Comment,
-            where: { directReplyToPost: true },
-            include: [
-              {
-                model: User,
-                attributes: ["username", "avatarImageUrl"],
-                required: true,
-              },
-            ],
-            required: false,
-          },
-          { model: Subreddit, as: "subreddit", required: false },
-          {
-            model: User,
-            attributes: ["username"],
-            required: true,
-          },
-        ],
-        order: [
-          [{ literal: 'comments."up_votes"-comments."down_votes"' }, "DESC"],
-        ],
-      }),
-    );
-    expect(sequelize.literal).toHaveBeenCalledWith(
-      'comments."up_votes"-comments."down_votes"',
-    );
-  });
-
-  it("uses the requested comment sort field and order", async () => {
-    const post = { id: 56, title: "A useful title" };
-    asMock(Post.findOne).mockResolvedValue(post);
-
-    const response = await request(
-      "GET",
-      "/posts/56?sortBy=createdAt&order=ASC",
-    );
-
-    expect(response.statusCode).toBe(200);
-    expect(response.body).toEqual({ post });
-    expect(Post.findOne).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: "56", safe: true },
-        order: [[Comment, "createdAt", "ASC"]],
-      }),
-    );
+    expect(Post.findOne).toHaveBeenCalledWith({
+      where: { id: "56", safe: true },
+      attributes: { exclude: ["embedding"] },
+      include: [
+        { model: Subreddit, as: "subreddit", required: false },
+        {
+          model: User,
+          attributes: ["username"],
+          required: true,
+        },
+      ],
+    });
   });
 
   it("returns 404 when the post does not exist", async () => {

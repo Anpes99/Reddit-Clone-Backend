@@ -57,7 +57,7 @@ describe.each<[string, Pick<SocketUser, "id"> | null]>([
   ["a logged-in socket", { id: 8 }],
 ])("socket middleware for %s", (_, user) => {
   it.each([
-    ["fetch_more_posts", { offset: 0, limit: 5 }],
+    ["fetch_new_posts", { cursor: null }],
     ["fetch_top_posts", { offset: 0 }],
     ["subreddit:view", { subredditName: "javascript" }],
   ])("lets %s through", async (event, payload) => {
