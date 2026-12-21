@@ -2,7 +2,7 @@
 
 ![Backend tests](https://github.com/Anpes99/Reddit-Clone-Backend/actions/workflows/test.yml/badge.svg) ![Frontend tests](https://github.com/Anpes99/Reddit-Clone-Frontend/actions/workflows/test.yml/badge.svg)
 
-A Reddit-style community platform built end to end with **React, Redux Toolkit, TypeScript, Node.js/Express, PostgreSQL and Redis**. It has semantic post search with vector embeddings, asynchronous image moderation through a background job queue with persistent user notifications of the outcome, AI moderation of third-party news content, real-time voting and presence over authenticated WebSockets, JWT auth with refresh-token rotation, role-based moderator permissions, and **280+ automated tests** that run in CI on both the frontend and the backend.
+A Reddit-style community platform built end to end with **React, Redux Toolkit, TypeScript, Node.js/Express, PostgreSQL and Redis**. It has semantic post search with vector embeddings, asynchronous image moderation through a background job queue with persistent user notifications of the outcome, AI moderation of third-party news content, real-time voting and presence over authenticated WebSockets, JWT auth with refresh-token rotation, role-based moderator permissions, and **indexed, cursor-paginated feeds and search benchmarked on 2M posts and 9.5M comments (up to 678× faster than the previous version)**.
 
 **[Live demo](https://reddit-clone-app-1234512345-fecf0e20e036.herokuapp.com/)** · [Frontend repository](https://github.com/Anpes99/Reddit-Clone-Frontend) · [Backend repository](https://github.com/Anpes99/Reddit-Clone-Backend)
 
@@ -40,7 +40,7 @@ New user creation, email verification, log in, editing user settings (avatar img
 ### Backend & data
 
 **Semantic post search with pgvector**
-Posts are embedded with Voyage AI and stored in a pgvector column with an HNSW index, so "top" search ranks results by meaning rather than keywords. The query embedding is returned to the client and reused for the next pages of results, so infinite scrolling doesn't call the embedding API again. Newest-first search uses PostgreSQL trigram similarity instead.
+Posts are embedded with Voyage AI and stored in a pgvector column with an HNSW index, so "top" search ranks results by meaning rather than keywords. The 300 best matches for a query are cached in Redis for 10 minutes and its embedding for 24 hours, so the next pages of results and repeated searches don't run the vector query or call the embedding API again. Newest-first search uses PostgreSQL trigram similarity instead.
 
 **Counters maintained by database triggers**
 User karma, post comment counts, nested reply counts and subreddit member counts are kept in sync by PostgreSQL triggers instead of application code, so they stay correct when requests overlap. Nested reply counts use a recursive query to update every ancestor comment, and karma ignores votes on your own content.
@@ -64,6 +64,15 @@ The trending section on the home page shows headlines from NewsAPI, and every ar
 Every failure goes through a single Express error handler, so the API always answers with the same `{ code, message, details }` shape, whether it's a 404, an auth failure, a validation error, a CSRF rejection or a rate limit. Unexpected errors are logged on the server and the client only gets a generic 500, so internal details never leak. Pino logs every request, as readable output in development and JSON in production.
 
 ### Scalability
+**Cursor pagination with matching indexes**
+Every feed (home, subreddit, user page and post comments) pages with a cursor instead of an offset, and without counting every matching row on each request. Each page continues from the last item of the previous one, using an index in the feed's exact sort order, with the row id as a tiebreaker so no item is skipped or repeated. A deep page costs the same as the first one, which made the home and subreddit feeds 80–280× faster on 2M posts (see [Performance](#performance)).
+
+**Search that reads only one page of rows**
+Newest-first post search runs text matches and subreddit-name matches as separate queries that each walk an index newest-first and stop after one page. Posts from matching subreddits are read with a `LATERAL` join, one index range per subreddit, and the two lists are merged in the API. Subreddit search uses a trigram GiST index ordered by similarity, so it doesn't score every subreddit.
+
+**Post comments loaded in pages**
+The post page loads top-level comments 20 at a time, instead of loading every comment along with the post.
+
 **Stateless API that runs as multiple instances**
 The API keeps no state in memory, so several copies can run behind a load balancer. The Socket.IO Redis adapter delivers live vote updates to viewers on every instance. The count of users viewing a subreddit lives in a Redis sorted set: entries older than 60 seconds are dropped, and each instance pushes the count only to its own connected viewers. Rate limits, refresh tokens and cached news moderation results are already stored in Redis, so they apply across instances too.
 
@@ -107,8 +116,59 @@ Pages tell a missing resource apart from a failed request and show a dedicated n
 
 ### Quality
 
-**280+ tests in CI**
-188 backend tests (unit tests plus integration tests against a real PostgreSQL database) and 93 frontend tests (React Testing Library) run on every push with GitHub Actions. Both pipelines fail on ESLint errors, Prettier formatting or a broken production build before any test runs. The backend pipeline also fails on strict TypeScript type errors and runs its tests against a pgvector PostgreSQL service container. The schema is built entirely from versioned migrations, with foreign keys and cascade rules that keep data consistent when users, posts or subreddits are deleted.
+**Checks in CI**
+GitHub Actions runs ESLint, Prettier, a production build and the tests on every push, for both the frontend and the backend. The backend pipeline also type-checks in strict TypeScript mode and runs its tests against a pgvector PostgreSQL service container. The schema is built entirely from versioned migrations, with foreign keys and cascade rules that keep data consistent when users, posts or subreddits are deleted.
+
+## Performance
+
+A round of scalability work replaced offset pagination and per-request `COUNT(*)` queries with cursor pagination, added indexes that match each feed's sort order exactly, and rewrote post and subreddit search so they read only the rows a page needs. The before and after versions were benchmarked against the same database.
+
+**Dataset:** 2M posts, 9.5M comments, 1M subreddits and 1M users. The largest subreddit has 1M posts, and the user whose page is benchmarked has 30,000 comments.
+
+**Setup:** API and PostgreSQL 18 (default settings) on the same machine. Each request was sent one at a time with warm caches, 15 runs after 2 warm-up requests (5 runs for requests slower than 3 s). Each version was called exactly as its own frontend calls it: before with offsets and total counts, after with cursors. Deep pages were measured directly: the "after" version first followed the cursors to that page.
+
+Median response time (p50):
+
+| Endpoint | Before | After | Faster |
+|---|---:|---:|---:|
+| **Post search (newest first)** | | | |
+| "post", which matches all 2M posts, page 1 | 2,000 ms | 23 ms | 87× |
+| "post", page 50 | 1,935 ms | 19 ms | 101× |
+| "post1234", ~100 matches | 4,525 ms | 29 ms | 158× |
+| "reactjs", the name of the subreddit with 1M posts | 8,743 ms | 13 ms | 678× |
+| "reactjs", page 50 | 8,835 ms | 17 ms | 529× |
+| **Subreddit search** across 1M subreddits | 2,989 ms | 51 ms | 58× |
+| **Home feed** (2M posts) | | | |
+| New, page 1 | 970 ms | 3.5 ms | 277× |
+| New, page 200 | 981 ms | 6.5 ms | 151× |
+| Top, page 1 | 1,049 ms | 3.8 ms | 276× |
+| Top, page 200 | 1,103 ms | 3.9 ms | 283× |
+| **Subreddit feed** | | | |
+| Subreddit with 1M posts, new, page 1 | 509 ms | 4.5 ms | 113× |
+| Subreddit with 1M posts, new, page 200 | 418 ms | 5.0 ms | 84× |
+| Subreddit with 1M posts, top, page 1 | 543 ms | 4.3 ms | 126× |
+| Subreddit with 1M posts, top, page 200 | 661 ms | 3.5 ms | 189× |
+| Typical subreddit (251 posts), new, page 1 | 8.0 ms | 3.9 ms | 2.1× |
+| **User page** (30,000 comments) | | | |
+| Posts, page 1 | 252 ms | 7.0 ms | 36× |
+| Comments, new, page 1 | 47 ms | 13 ms | 3.6× |
+| Comments, new, page 100 | 45 ms | 8.2 ms | 5.5× |
+| Comments, top, page 1 | 50 ms | 9.2 ms | 5.4× |
+| Comments, top, page 100 | 44 ms | 10 ms | 4.4× |
+| Overview (posts and comments), page 1 | 407 ms | 7.6 ms | 54× |
+| Overview, page 100 | 286 ms | 8.1 ms | 35× |
+| **Post page** | | | |
+| Post with 11,500 comments | 1,175 ms | 46 ms | 26× |
+| Typical post (11 comments) | 350 ms | 5.6 ms | 62× |
+
+What made the difference:
+
+- **Feeds** used to count every matching post on each request, and offsets made deep pages read and discard all the rows before them. Now each page starts where the previous one ended, using an index in the feed's exact sort order, so page 200 costs the same as page 1.
+- **Post search** used to run one query that combined text matching and subreddit-name matching with `OR`, plus a count of every match. Now text matches and subreddit matches are separate queries that each stop after one page of newest results, and they are merged in the API.
+- **Subreddit search** uses a trigram GiST index ordered by similarity instead of scoring every subreddit.
+- **The user overview** combines the newest posts and comments after reading only one page from each, instead of building the full list of a user's posts and comments.
+- **The user's comments** are read from indexes in the order of each sort (new and top), so a page reads only its own rows instead of sorting every comment the user has written.
+- **The post page** loads comments 20 at a time from an index on `comments.post_id`, instead of loading every comment with the post. Before, there was no index on that column, so even a post with 11 comments scanned the whole comments table.
 
 ## Features
 
@@ -145,12 +205,7 @@ Pages tell a missing resource apart from a failed request and show a dedicated n
 
 ## Testing
 
-| | Tests | What's covered |
-|---|---|---|
-| **Backend** | 188 | API routes, auth middleware, JWT handling, CSRF protection, Joi validation, the central error handler and error response format, logout when the token can't be revoked, image moderation jobs queued on post creation and unmoderated posts hidden from post pages and profiles, post editing and deletion permissions for authors and moderators, moderator role permissions, community-created notifications (and subreddit creation still succeeding when the notification can't be saved), socket auth and vote rate limiting, plus integration tests against PostgreSQL for vector search, trigram search, voting and karma, and trigger-maintained counters |
-| **Frontend** | 93 | Sign-in, sign-up and password-reset forms, logout failure handling, the Axios token-refresh interceptor, socket reconnection on token change, post and comment voting, nested comment threads, post and comment creation, joining subreddits, Redux state and S3 uploads |
-
-Backend tests use a separate test database and refuse to run if it points at the main database.
+The backend has unit tests and integration tests against PostgreSQL, and the frontend has React Testing Library tests. Backend tests use a separate test database and refuse to run if it points at the main database. See [Running the tests](#running-the-tests).
 
 ## Screenshots
 
