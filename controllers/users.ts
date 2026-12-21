@@ -1,6 +1,11 @@
 import bcrypt from "bcrypt";
 import { Router, type Request } from "express";
-import { QueryTypes, type FindOptions, type InferAttributes } from "sequelize";
+import {
+  Op,
+  QueryTypes,
+  type FindOptions,
+  type InferAttributes,
+} from "sequelize";
 import {
   User,
   Post,
@@ -43,6 +48,8 @@ import { AppError } from "../errors";
 
 // totalcount is bigint, which pg returns as a string
 type ContributionsCountRow = { totalcount: string };
+
+const USER_FEED_PAGE_SIZE = 10;
 
 const usersRouter = Router();
 
@@ -164,8 +171,45 @@ usersRouter.get(
   async (request: Request<{ username: string }>, response) => {
     const { username } = request.params;
 
-    const { offset, contentType, sortByType, getTotalCount } =
+    const { cursor, contentType, sortByType } =
       request.query as unknown as GetUserPostsAndCommentsFeedQuery;
+
+    const isTop = sortByType === USER_PAGE_CONTENT_SORT_BY_TYPES.TOP;
+    const cursorWhere = (table: "post" | "comment") => {
+      if (!cursor) return {};
+      const createdAt = sequelize.escape(cursor.createdAt);
+      const condition = isTop
+        ? `("${table}"."up_votes" - "${table}"."down_votes", "${table}"."created_at", "${table}"."id") < (${cursor.score}, ${createdAt}, ${cursor.id})`
+        : `("${table}"."created_at", "${table}"."id") < (${createdAt}, ${cursor.id})`;
+      return { [Op.and]: [sequelize.literal(condition)] };
+    };
+
+    const toPage = <
+      T extends {
+        createdAt: Date;
+        id: number;
+        upVotes: number;
+        downVotes: number;
+      },
+    >(
+      rows: T[],
+    ) => {
+      const items = rows.slice(0, USER_FEED_PAGE_SIZE);
+      const cursorItem = items[items.length - 1];
+      return {
+        items,
+        nextCursor:
+          rows.length > USER_FEED_PAGE_SIZE
+            ? {
+                ...(isTop && {
+                  score: cursorItem.upVotes - cursorItem.downVotes,
+                }),
+                createdAt: cursorItem.createdAt,
+                id: cursorItem.id,
+              }
+            : null,
+      };
+    };
 
     const user = await User.findOne({
       where: { username },
@@ -180,21 +224,19 @@ usersRouter.get(
     }
     if (contentType === USER_PAGE_CONTENT_TYPES.POSTS) {
       const options: FindOptions<InferAttributes<Post>> = {
-        where: { userId: user.id, safe: true },
+        where: { userId: user.id, safe: true, ...cursorWhere("post") },
         attributes: { exclude: ["embedding"] },
-        order:
-          sortByType === USER_PAGE_CONTENT_SORT_BY_TYPES.TOP
-            ? [
-                [sequelize.literal('"up_votes"-"down_votes"'), "desc"],
-                ["createdAt", "DESC"],
-                ["id", "DESC"],
-              ]
-            : [
-                ["createdAt", SORT_ORDER.DESC],
-                ["id", "DESC"],
-              ],
-        offset,
-        limit: 10,
+        order: isTop
+          ? [
+              [sequelize.literal('"up_votes"-"down_votes"'), SORT_ORDER.DESC],
+              ["createdAt", SORT_ORDER.DESC],
+              ["id", SORT_ORDER.DESC],
+            ]
+          : [
+              ["createdAt", SORT_ORDER.DESC],
+              ["id", SORT_ORDER.DESC],
+            ],
+        limit: USER_FEED_PAGE_SIZE + 1,
         include: [
           {
             model: User,
@@ -209,38 +251,32 @@ usersRouter.get(
           },
         ],
       };
-      const posts = await Post.findAll(options);
-
-      const totalCount = getTotalCount
-        ? await Post.count({ where: options.where })
-        : undefined;
+      const { items: posts, nextCursor } = toPage(await Post.findAll(options));
 
       return response.send({
         feedItems: posts.map((post) => ({ data: post, type: "post" })),
         type: "post",
-        totalCount,
+        nextCursor,
       });
     }
 
     if (contentType === USER_PAGE_CONTENT_TYPES.COMMENTS) {
-      const comments = await Comment.findAll({
-        where: { userId: user.id },
-        order:
-          sortByType === USER_PAGE_CONTENT_SORT_BY_TYPES.TOP
-            ? [
-                [
-                  sequelize.literal('comment."up_votes"-comment."down_votes"'),
-                  "DESC",
-                ],
-                ["createdAt", "DESC"],
-                ["id", "DESC"],
-              ]
-            : [
-                ["createdAt", SORT_ORDER.DESC],
-                ["id", "DESC"],
+      const rows = await Comment.findAll({
+        where: { userId: user.id, ...cursorWhere("comment") },
+        order: isTop
+          ? [
+              [
+                sequelize.literal('comment."up_votes"-comment."down_votes"'),
+                SORT_ORDER.DESC,
               ],
-        offset,
-        limit: 10,
+              ["createdAt", SORT_ORDER.DESC],
+              ["id", SORT_ORDER.DESC],
+            ]
+          : [
+              ["createdAt", SORT_ORDER.DESC],
+              ["id", SORT_ORDER.DESC],
+            ],
+        limit: USER_FEED_PAGE_SIZE + 1,
         include: [
           {
             model: User,
@@ -274,9 +310,7 @@ usersRouter.get(
           },
         ],
       });
-      const totalCount = getTotalCount
-        ? await Comment.count({ where: { userId: user.id } })
-        : undefined;
+      const { items: comments, nextCursor } = toPage(rows);
 
       return response.send({
         feedItems: comments.map((comment) => {
@@ -289,34 +323,27 @@ usersRouter.get(
             type: "comment",
           };
         }),
-        totalCount,
+        nextCursor,
       });
     }
 
     if (contentType === USER_PAGE_CONTENT_TYPES.OVERVIEW) {
-      const result = await sequelize.query<OverviewFeedRow>(
+      const rows = await sequelize.query<OverviewFeedRow>(
         getUserPageOverviewPageFeedQuery,
         {
-          replacements: { userId: user.id, offset },
+          replacements: {
+            userId: user.id,
+            hasCursor: !!cursor,
+            cursorCreatedAt: cursor?.createdAt ?? null,
+            cursorType: cursor?.type ?? null,
+            cursorId: cursor?.id ?? null,
+            limit: USER_FEED_PAGE_SIZE + 1,
+          },
           type: QueryTypes.SELECT,
         },
       );
-
-      const totalCount = getTotalCount
-        ? await sequelize.query<ContributionsCountRow>(
-            `
-          SELECT
-          (SELECT COUNT(*) FROM posts WHERE user_id = :userId and safe = true) +
-          (SELECT COUNT(*) FROM comments WHERE user_id = :userId)
-          AS totalCount;
-                  
-          `,
-            {
-              replacements: { userId: user.id },
-              type: QueryTypes.SELECT,
-            },
-          )
-        : undefined;
+      const result = rows.slice(0, USER_FEED_PAGE_SIZE);
+      const cursorItem = result[result.length - 1];
 
       return response.send({
         feedItems: result.map((item) => ({
@@ -328,9 +355,14 @@ usersRouter.get(
           },
           type: item.type,
         })),
-        totalCount: totalCount?.[0]?.totalcount
-          ? Number(totalCount[0].totalcount)
-          : undefined,
+        nextCursor:
+          rows.length > USER_FEED_PAGE_SIZE
+            ? {
+                createdAt: cursorItem.createdAt,
+                type: cursorItem.type,
+                id: cursorItem.id,
+              }
+            : null,
       });
     }
 

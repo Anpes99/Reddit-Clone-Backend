@@ -269,10 +269,10 @@ describe("user schemas", () => {
     );
   });
 
-  it("applies feed defaults and requires a content type", () => {
+  it("requires a content type", () => {
     expect(
       expectValid(getUserPostsAndCommentsFeedSchema, { contentType: "posts" }),
-    ).toEqual({ contentType: "posts", offset: 0, getTotalCount: false });
+    ).toEqual({ contentType: "posts" });
     expectInvalid(getUserPostsAndCommentsFeedSchema, {}, ["contentType"]);
     expectInvalid(
       getUserPostsAndCommentsFeedSchema,
