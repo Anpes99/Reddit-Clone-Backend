@@ -3,32 +3,16 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import express from "express";
 
-jest.mock("../models/index", () => ({
-  Post: {},
-  Subreddit: {},
-  User: {},
-}));
+jest.mock("pgvector/sequelize", () => {
+  const { DataTypes } =
+    jest.requireActual<typeof import("sequelize")>("sequelize");
+  (DataTypes as unknown as { VECTOR: () => unknown }).VECTOR = () =>
+    DataTypes.STRING;
+  return {};
+});
 
 jest.mock("../config/subreddit-moderator-permissions", () => ({
   hasSubredditPermission: jest.fn(),
-}));
-
-jest.mock("../utils/middleware/middleware", () =>
-  jest.requireActual("../utils/middleware/middleware"),
-);
-
-jest.mock("../constants/post.constant.js", () => ({
-  POSTS_ORDER_TYPE: { TOP: "TOP", NEW: "NEW" },
-  SEARCH_TOP_K: 300,
-}));
-
-jest.mock("../constants/sort-order.constant.js", () => ({
-  SORT_ORDER: { ASC: "ASC", DESC: "DESC" },
-}));
-
-jest.mock("../constants/subreddit.constant.js", () => ({
-  SUBREDDIT_ORDER_BY_TYPES: { MEMBER_COUNT: "MEMBER_COUNT" },
-  SEARCH_SUBREDDITS_MAX_RESULTS: 250,
 }));
 
 jest.mock("../utils/embeddings", () => ({

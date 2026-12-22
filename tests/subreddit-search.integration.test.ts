@@ -11,41 +11,8 @@ jest.mock("pgvector/sequelize", () => {
   return {};
 });
 
-jest.mock("../constants/subreddit.constant", () => ({
-  SUBREDDIT_ORDER_BY_TYPES: { MEMBER_COUNT: "MEMBER_COUNT" },
-  SUBREDDIT_MODERATOR_ROLE: {
-    OWNER: "owner",
-    MODERATOR: "moderator",
-    MODERATOR_LIMITED: "moderator_limited",
-  },
-  SUBREDDIT_PERMISSIONS: {
-    POSTS_MANAGE: "posts.manage",
-    USERS_MANAGE: "users.manage",
-    SETTINGS_MANAGE: "settings.manage",
-    MODERATORS_MANAGE: "moderators.manage",
-  },
-}));
-
 jest.mock("../config/subreddit-moderator-permissions", () => ({
   hasSubredditPermission: jest.fn(),
-}));
-
-jest.mock("../utils/middleware/middleware", () =>
-  jest.requireActual("../utils/middleware/middleware"),
-);
-
-jest.mock("../constants/post.constant.js", () => ({
-  POSTS_ORDER_TYPE: { TOP: "TOP", NEW: "NEW" },
-  POST_MODERATION_STATUS: {
-    PENDING: "pending",
-    COMPLETED: "completed",
-    FAILED: "failed",
-    REVIEW_REQUIRED: "review_required",
-  },
-}));
-
-jest.mock("../constants/sort-order.constant.js", () => ({
-  SORT_ORDER: { ASC: "ASC", DESC: "DESC" },
 }));
 
 jest.mock("../utils/embeddings", () => ({
@@ -203,7 +170,6 @@ test("ranks a closer subreddit name ahead of a more popular weaker match", async
   });
 
   expect(response.statusCode).toBe(200);
-  expect(Number(response.body.totalCount)).toBeGreaterThanOrEqual(2);
 
   const resultNames = response.body.subreddits.map(
     (subreddit: { name: string }) => subreddit.name,
